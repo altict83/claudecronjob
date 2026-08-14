@@ -38,5 +38,16 @@ instead of failing, and an external scheduler can consume `next_due_at` from
 
 ## Anchor work
 
-`run_anchor()` in `window_anchor.py` is the hook for the actual procedure —
-currently a logging placeholder, pending the spec.
+`run_anchor()` sends the smallest request the API accepts, purely to start the
+usage window: `claude-haiku-4-5` (the cheapest model), the prompt `hi`, and
+`max_tokens=1`. The reply is discarded — only the fact that a request landed
+matters. Cost per anchor is a fraction of a cent; four a day is negligible.
+
+Credentials come from the environment: `ANTHROPIC_API_KEY`, or a profile from
+`ant auth login`. A failed anchor (bad key, API error) is logged and recorded in
+`state.json` as `last_exit_code`, and the next window is still scheduled — one
+bad call doesn't stall the chain.
+
+```sh
+pip install -r requirements.txt
+```

@@ -34,6 +34,12 @@ WINDOWS = [
 
 STATE_PATH = Path(__file__).with_name("state.json")
 
+# The anchor exists only to start the usage window, so it runs the smallest
+# request the API accepts: cheapest model, one-token prompt, one-token cap.
+ANCHOR_MODEL = "claude-haiku-4-5"
+ANCHOR_PROMPT = "hi"
+ANCHOR_MAX_TOKENS = 1
+
 
 def load_state() -> dict:
     if STATE_PATH.exists():
@@ -73,12 +79,30 @@ def next_fire(now: datetime, slot: int) -> datetime:
 
 
 def run_anchor(window: dict, now: datetime) -> int:
-    """Do the actual window anchor work.
+    """Send a one-token message so the usage window starts counting from here.
 
-    Placeholder until the anchor procedure is specified — it logs the window and
-    exits clean so the scheduling loop can be exercised end to end.
+    The reply is discarded — only the fact that a request landed matters.
     """
-    print(f"[{now.isoformat()}] window anchor: {window['name']}")
+    import anthropic
+
+    client = anthropic.Anthropic()  # ANTHROPIC_API_KEY, or an `ant auth login` profile
+    try:
+        response = client.messages.create(
+            model=ANCHOR_MODEL,
+            max_tokens=ANCHOR_MAX_TOKENS,
+            messages=[{"role": "user", "content": ANCHOR_PROMPT}],
+        )
+    except (anthropic.APIError, TypeError) as exc:
+        # TypeError covers the no-credentials case, which the SDK raises before
+        # it ever builds a request.
+        print(f"[{now.isoformat()}] {window['name']}: anchor failed — {exc}")
+        return 1
+
+    usage = response.usage
+    print(
+        f"[{now.isoformat()}] {window['name']}: anchored on {response.model} "
+        f"({usage.input_tokens} in / {usage.output_tokens} out)"
+    )
     return 0
 
 
