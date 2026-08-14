@@ -34,11 +34,13 @@ WINDOWS = [
 
 STATE_PATH = Path(__file__).with_name("state.json")
 
-# The anchor exists only to start the usage window, so it runs the smallest
-# request the API accepts: cheapest model, one-token prompt, one-token cap.
-ANCHOR_MODEL = "claude-haiku-4-5"
-ANCHOR_PROMPT = "hi"
-ANCHOR_MAX_TOKENS = 1
+# The anchor goes through the Claude Code CLI, not the API: the subscription's
+# 5-hour usage window only starts on a request billed to the subscription, and
+# API traffic is a separate quota that never touches it. Claude Code on this
+# machine must therefore be logged in with the subscription account, not an API
+# key. The prompt is one word — the window starts on the request, not its size.
+ANCHOR_CMD = ["claude", "-p", "hi"]
+ANCHOR_TIMEOUT_SECONDS = 120
 
 
 def load_state() -> dict:
@@ -79,30 +81,33 @@ def next_fire(now: datetime, slot: int) -> datetime:
 
 
 def run_anchor(window: dict, now: datetime) -> int:
-    """Send a one-token message so the usage window starts counting from here.
+    """Send one prompt through Claude Code so the usage window starts here.
 
     The reply is discarded — only the fact that a request landed matters.
     """
-    import anthropic
-
-    client = anthropic.Anthropic()  # ANTHROPIC_API_KEY, or an `ant auth login` profile
     try:
-        response = client.messages.create(
-            model=ANCHOR_MODEL,
-            max_tokens=ANCHOR_MAX_TOKENS,
-            messages=[{"role": "user", "content": ANCHOR_PROMPT}],
+        result = subprocess.run(
+            ANCHOR_CMD,
+            capture_output=True,
+            text=True,
+            timeout=ANCHOR_TIMEOUT_SECONDS,
         )
-    except (anthropic.APIError, TypeError) as exc:
-        # TypeError covers the no-credentials case, which the SDK raises before
-        # it ever builds a request.
-        print(f"[{now.isoformat()}] {window['name']}: anchor failed — {exc}")
+    except FileNotFoundError:
+        print(f"[{now.isoformat()}] {window['name']}: `claude` not on PATH")
+        return 1
+    except subprocess.TimeoutExpired:
+        print(f"[{now.isoformat()}] {window['name']}: timed out")
         return 1
 
-    usage = response.usage
-    print(
-        f"[{now.isoformat()}] {window['name']}: anchored on {response.model} "
-        f"({usage.input_tokens} in / {usage.output_tokens} out)"
-    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        print(
+            f"[{now.isoformat()}] {window['name']}: anchor failed — "
+            f"{detail[-1] if detail else f'exit {result.returncode}'}"
+        )
+        return result.returncode
+
+    print(f"[{now.isoformat()}] {window['name']}: anchored")
     return 0
 
 

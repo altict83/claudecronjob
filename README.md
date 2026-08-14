@@ -38,16 +38,16 @@ instead of failing, and an external scheduler can consume `next_due_at` from
 
 ## Anchor work
 
-`run_anchor()` sends the smallest request the API accepts, purely to start the
-usage window: `claude-haiku-4-5` (the cheapest model), the prompt `hi`, and
-`max_tokens=1`. The reply is discarded — only the fact that a request landed
-matters. Cost per anchor is a fraction of a cent; four a day is negligible.
+`run_anchor()` runs `claude -p "hi"` and throws the reply away. The window
+starts on the request, not on its size, so one word is enough.
 
-Credentials come from the environment: `ANTHROPIC_API_KEY`, or a profile from
-`ant auth login`. A failed anchor (bad key, API error) is logged and recorded in
-`state.json` as `last_exit_code`, and the next window is still scheduled — one
+**It has to go through Claude Code, not the API.** The subscription's 5-hour
+usage window only starts on a request billed to the subscription; API traffic is
+a separate quota (and separate money) that never touches it. So Claude Code on
+the machine running this must be logged in with the subscription account —
+`claude /login` with the Anthropic account, not an API key. An API key in
+`ANTHROPIC_API_KEY` will silently take precedence and bill the wrong quota.
+
+A failed anchor (`claude` missing, not logged in, timeout) is logged and recorded
+in `state.json` as `last_exit_code`, and the next window is still scheduled — one
 bad call doesn't stall the chain.
-
-```sh
-pip install -r requirements.txt
-```
