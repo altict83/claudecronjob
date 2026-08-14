@@ -27,10 +27,28 @@ if it isn't. Only when a window comes due does it anchor and record the next
 one.
 
 Ticking on a fixed cadence rather than self-scheduling one-shot tasks is
-deliberate — `schtasks` parses `/sd` dates according to the system locale, which
-is a reliable source of breakage, and a ticking task also survives reboots and
-sleep. If the PC was off when a window came due, the first tick after it wakes
-anchors immediately and the rest of the day chains off that time.
+deliberate — `schtasks` parses one-shot dates according to the system locale,
+which is a reliable source of breakage, and a ticking task also survives reboots
+and sleep. If the PC was off when a window came due, the first tick after it
+wakes anchors immediately and the rest of the day chains off that time.
+
+### A locked screen is fine; sleep is the thing to check
+
+Locking does not log you out, so the task runs normally in a locked session and
+reads the same Claude Code credentials.
+
+Sleep is different — a sleeping machine runs nothing. The task is registered
+with `-WakeToRun`, which asks Windows to wake for a tick, but that depends on
+wake timers being enabled in the active power plan and does not resume from full
+hibernation on every system. Check the power settings and confirm the first
+morning rather than assuming:
+
+```
+powercfg /q SCHEME_CURRENT SUB_SLEEP STANDBYIDLE
+```
+
+`0x00000000` means never sleep. Otherwise, verify against `state.json` that the
+06:00 window actually fired.
 
 ## Usage
 

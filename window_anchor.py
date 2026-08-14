@@ -122,23 +122,44 @@ def is_due(now: datetime, state: dict) -> bool:
     return due is None or now >= datetime.fromisoformat(due)
 
 
+INSTALL_PS1 = r"""
+$action  = New-ScheduledTaskAction -Execute '{python}' -Argument '"{script}"'
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) `
+    -RepetitionInterval (New-TimeSpan -Minutes {tick})
+$settings = New-ScheduledTaskSettingsSet `
+    -WakeToRun `
+    -StartWhenAvailable `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit (New-TimeSpan -Minutes 10) `
+    -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName '{task}' -Action $action -Trigger $trigger `
+    -Settings $settings -Force | Out-Null
+Write-Output 'Registered scheduled task: {task}'
+"""
+
+
 def install_task() -> int:
     """Register the Windows scheduled task that ticks this script.
 
-    The task runs on a plain every-N-minutes cadence, which needs no date
-    argument and so sidesteps schtasks' locale-dependent date parsing. Each tick
-    checks whether the next window is due and returns immediately if it isn't.
+    Registered via PowerShell rather than schtasks for two reasons: schtasks
+    parses one-shot dates by system locale, and it cannot set WakeToRun. The
+    task ticks on a fixed interval and each tick returns immediately unless a
+    window is due.
+
+    WakeToRun brings the machine out of sleep for a tick. It is harmless on a
+    machine that never sleeps, and it depends on wake timers being enabled in
+    the active power plan — it cannot resume from full hibernation on every
+    system, so verify the first morning rather than assuming.
     """
-    command = f'"{sys.executable}" "{Path(__file__).resolve()}"'
+    script = INSTALL_PS1.format(
+        python=sys.executable,
+        script=Path(__file__).resolve(),
+        tick=TICK_MINUTES,
+        task=TASK_NAME,
+    )
     result = subprocess.run(
-        [
-            "schtasks", "/create",
-            "/tn", TASK_NAME,
-            "/tr", command,
-            "/sc", "minute",
-            "/mo", str(TICK_MINUTES),
-            "/f",
-        ],
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
         capture_output=True,
         text=True,
     )
