@@ -2,14 +2,14 @@
 """Window anchor runner with drift-following self-rescheduling.
 
 The four daily windows are nominally 06:00 / 11:00 / 16:00 / 21:00 (UTC+8).
-Instead of pinning them to the wall clock, each run schedules the next one
-relative to when this run actually fired, so a late trigger carries the whole
-rest of the day with it:
+Within a day they are not pinned to the wall clock: each run schedules the next
+one 5 hours after when *it* actually fired, so drift chains forward from the
+most recent trigger rather than from the nominal time.
 
-    06:10 fires  ->  next at 11:10  ->  16:10  ->  21:10  ->  06:10 next day
+    06:10 fires -> next due 11:10, actually fires 11:13 -> next due 16:13 -> ...
 
-Gaps between consecutive windows are 5h, 5h, 5h, 9h (21:00 -> 06:00 wraps the
-night), so the cycle still closes on exactly 24 hours.
+The last window of the day does not chain. The day's drift is dropped and the
+first window of the next day goes back to a clean 06:00.
 """
 
 from __future__ import annotations
@@ -23,12 +23,13 @@ from pathlib import Path
 
 TZ = timezone(timedelta(hours=8))
 
-# Nominal start of each window, and the gap to the window that follows it.
+# Nominal start of each window. `gap_hours` chains the next run off this run's
+# actual fire time; None means "stop chaining and reset to the first window".
 WINDOWS = [
     {"name": "morning", "hour": 6, "gap_hours": 5},
     {"name": "midday", "hour": 11, "gap_hours": 5},
     {"name": "afternoon", "hour": 16, "gap_hours": 5},
-    {"name": "evening", "hour": 21, "gap_hours": 9},
+    {"name": "evening", "hour": 21, "gap_hours": None},
 ]
 
 STATE_PATH = Path(__file__).with_name("state.json")
@@ -57,7 +58,18 @@ def pick_slot(now: datetime, state: dict) -> int:
 
 
 def next_fire(now: datetime, slot: int) -> datetime:
-    return now + timedelta(hours=WINDOWS[slot]["gap_hours"])
+    """Chain off this run's actual fire time, except at the end of the day.
+
+    After the last window the drift is discarded: the next run is the nominal
+    start of the first window, tomorrow.
+    """
+    gap = WINDOWS[slot]["gap_hours"]
+    if gap is not None:
+        return now + timedelta(hours=gap)
+    tomorrow = now.date() + timedelta(days=1)
+    return datetime.combine(tomorrow, datetime.min.time(), tzinfo=TZ).replace(
+        hour=WINDOWS[0]["hour"]
+    )
 
 
 def run_anchor(window: dict, now: datetime) -> int:

@@ -2,18 +2,18 @@
 
 Four windows a day, nominally **06:00 / 11:00 / 16:00 / 21:00 (UTC+8)**.
 
-## Drift-following
+## Drift-following, with a daily reset
 
-The windows are not pinned to the wall clock. Each run schedules the next one
-relative to when it actually fired, so a late trigger carries the rest of the
-day with it:
+Within a day the windows are not pinned to the wall clock. Each run schedules
+the next one 5 hours after when *it* actually fired, so drift chains off the
+most recent trigger:
 
 ```
-06:10 -> 11:10 -> 16:10 -> 21:10 -> 06:10 (next day)
+06:10 fired -> due 11:10, fired 11:13 -> due 16:13, fired 16:16 -> due 21:16
 ```
 
-Gaps are 5h / 5h / 5h / 9h — the last one wraps the night, so the cycle still
-closes on exactly 24 hours and drift never compounds beyond one lap.
+The last window does not chain. The day's accumulated drift is dropped and the
+next day starts clean at 06:00.
 
 ## Usage
 
