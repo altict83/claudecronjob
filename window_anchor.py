@@ -42,6 +42,11 @@ STATE_PATH = Path(__file__).with_name("state.json")
 ANCHOR_CMD = ["claude", "-p", "hi"]
 ANCHOR_TIMEOUT_SECONDS = 120
 
+# Windows Task Scheduler ticks the script on this cadence; the script itself
+# decides whether a window is actually due.
+TASK_NAME = "WindowAnchor"
+TICK_MINUTES = 10
+
 
 def load_state() -> dict:
     if STATE_PATH.exists():
@@ -111,36 +116,46 @@ def run_anchor(window: dict, now: datetime) -> int:
     return 0
 
 
-def schedule_next(when: datetime, dry_run: bool) -> None:
-    """Hand the next fire time to the scheduler.
+def is_due(now: datetime, state: dict) -> bool:
+    """Has the next window arrived? No stored due time means a cold start."""
+    due = state.get("next_due_at")
+    return due is None or now >= datetime.fromisoformat(due)
 
-    Uses `at` if available; otherwise prints the time for an external scheduler
-    (a one-shot Routine, systemd timer, etc.) to pick up.
+
+def install_task() -> int:
+    """Register the Windows scheduled task that ticks this script.
+
+    The task runs on a plain every-N-minutes cadence, which needs no date
+    argument and so sidesteps schtasks' locale-dependent date parsing. Each tick
+    checks whether the next window is due and returns immediately if it isn't.
     """
-    cmd = [
-        sys.executable,
-        str(Path(__file__).resolve()),
-    ]
-    if dry_run:
-        print(f"would schedule next run at {when.isoformat()}")
-        return
-    try:
-        subprocess.run(
-            ["at", when.astimezone().strftime("%H:%M %m/%d/%Y")],
-            input=" ".join(cmd) + "\n",
-            text=True,
-            check=True,
-            capture_output=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
-        print(f"could not self-schedule via `at` ({exc}); next run due {when.isoformat()}")
+    command = f'"{sys.executable}" "{Path(__file__).resolve()}"'
+    result = subprocess.run(
+        [
+            "schtasks", "/create",
+            "/tn", TASK_NAME,
+            "/tr", command,
+            "/sc", "minute",
+            "/mo", str(TICK_MINUTES),
+            "/f",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    print((result.stdout or result.stderr).strip())
+    return result.returncode
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dry-run", action="store_true", help="run the anchor but do not schedule")
+    parser.add_argument("--force", action="store_true", help="anchor now even if the window is not due")
+    parser.add_argument("--dry-run", action="store_true", help="report what would happen; change nothing")
     parser.add_argument("--show", action="store_true", help="print current state and exit")
+    parser.add_argument("--install", action="store_true", help="register the Windows scheduled task")
     args = parser.parse_args()
+
+    if args.install:
+        return install_task()
 
     state = load_state()
     if args.show:
@@ -148,12 +163,19 @@ def main() -> int:
         return 0
 
     now = datetime.now(TZ)
+    if not (args.force or is_due(now, state)):
+        # The common case: a tick between windows. Say nothing worth logging.
+        return 0
+
     slot = pick_slot(now, state)
     window = WINDOWS[slot]
+    upcoming = next_fire(now, slot)
+
+    if args.dry_run:
+        print(f"would anchor {window['name']} now; next due {upcoming.isoformat()}")
+        return 0
 
     rc = run_anchor(window, now)
-
-    upcoming = next_fire(now, slot)
     state.update(
         {
             "slot": slot,
@@ -164,7 +186,6 @@ def main() -> int:
         }
     )
     save_state(state)
-    schedule_next(upcoming, args.dry_run)
     return rc
 
 

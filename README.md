@@ -15,26 +15,37 @@ most recent trigger:
 The last window does not chain. The day's accumulated drift is dropped and the
 next day starts clean at 06:00.
 
+## Setup (Windows)
+
+```
+python window_anchor.py --install
+```
+
+That registers a **WindowAnchor** task that ticks every 10 minutes. Each tick is
+cheap: the script checks whether the next window is due and returns immediately
+if it isn't. Only when a window comes due does it anchor and record the next
+one.
+
+Ticking on a fixed cadence rather than self-scheduling one-shot tasks is
+deliberate — `schtasks` parses `/sd` dates according to the system locale, which
+is a reliable source of breakage, and a ticking task also survives reboots and
+sleep. If the PC was off when a window came due, the first tick after it wakes
+anchors immediately and the rest of the day chains off that time.
+
 ## Usage
 
-```sh
-python3 window_anchor.py            # run the current window, schedule the next
-python3 window_anchor.py --dry-run  # run the anchor, print the next time only
-python3 window_anchor.py --show     # inspect state.json
+```
+python window_anchor.py             # a tick: anchor if due, otherwise do nothing
+python window_anchor.py --force     # anchor now regardless of schedule
+python window_anchor.py --dry-run   # report what would happen; change nothing
+python window_anchor.py --show      # inspect state.json
 ```
 
 `state.json` holds the slot index, the last fire time, and the next due time.
 It is gitignored — the sequence is local to wherever the job runs.
 
 On a cold start (no state) the script snaps to whichever nominal window is
-closest to the current time, then follows the sequence from there.
-
-## Kickoff
-
-Run it once at (or near) one of the four windows; from then on it re-arms
-itself via `at`. If `at` is unavailable, the script prints the next due time
-instead of failing, and an external scheduler can consume `next_due_at` from
-`state.json`.
+closest to the current time, anchors, and follows the sequence from there.
 
 ## Anchor work
 
